@@ -1,50 +1,70 @@
-// ===== CONFIG: API du MESRS (appelée directement depuis le navigateur) =====
-// Ton serveur Express local fait le lien avec PROGRES (pas de CORS).
-// Servi par Express (port 5000) : même origine. Sinon (Live Server, etc.) : http://localhost:5000
+// WebEtu : le site passe par le serveur Express local, qui relaie vers PROGRES.
 const SERVER = location.port === '5000' ? '' : 'http://localhost:5000';
-
-// ===== État =====
-const $ = s => document.querySelector(s);
-const app = $('#app');
-let auth = null, lang = localStorage.getItem('webetu_lang') || 'en', theme = localStorage.getItem('webetu_theme') || 'light';
+const $ = s => document.querySelector(s), app = $('#app');
+let lang = localStorage.getItem('webetu_lang') || 'en', theme = localStorage.getItem('webetu_theme') || 'light', auth = null, cache = {};
 try { auth = JSON.parse(localStorage.getItem('webetu_auth')); } catch (e) {}
-const t = (p) => p.split('.').reduce((o, k) => o && o[k], TR[lang]) || p;
+const tt = p => p.split('.').reduce((o, k) => o && o[k], TR[lang]) || '';
+const t = p => tt(p) || p;
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const loc = () => lang === 'ar' ? 'ar-DZ-u-nu-latn' : 'en-GB';
 
-function applyPrefs() {
-  document.documentElement.dataset.theme = theme;
-  document.documentElement.lang = lang;
-  document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
-  localStorage.setItem('webetu_lang', lang);
-  localStorage.setItem('webetu_theme', theme);
+function prefs() {
+  const d = document.documentElement;
+  d.dataset.theme = theme; d.lang = lang; d.dir = lang === 'ar' ? 'rtl' : 'ltr';
+  localStorage.setItem('webetu_lang', lang); localStorage.setItem('webetu_theme', theme);
 }
 
-// ===== Appels API =====
+// ---- API ----
 async function call(path, opts = {}) {
   let r;
-  try {
-    r = await fetch(SERVER + path, { ...opts, headers: { 'Content-Type': 'application/json', ...(auth ? { Authorization: auth.token } : {}), ...opts.headers } });
-  } catch (e) {
-    throw new Error('Serveur local injoignable. Lance-le avec: cd server && node index.js');
-  }
-  if (r.status === 401 && auth && !opts.noLogout) { logout(); throw new Error('Session expirée.'); }
-  const text = await r.text();
-  let data; try { data = JSON.parse(text); } catch (e) { data = text; }
-  if (!r.ok) { const m = data && (data.error || data.message); throw new Error(m ? (typeof m === 'string' ? m : JSON.stringify(m)) : 'Erreur ' + r.status); }
-  return data;
+  try { r = await fetch(SERVER + path, { ...opts, headers: { 'Content-Type': 'application/json', ...(auth ? { Authorization: auth.token } : {}) } }); }
+  catch (e) { throw new Error(t('ui.unreachable')); }
+  if (r.status === 401 && auth && !opts.login) { logout(); throw new Error(t('ui.sessionExpired')); }
+  const txt = await r.text(); let d; try { d = JSON.parse(txt); } catch (e) { d = txt; }
+  if (!r.ok) { const m = d && (d.error || d.message); const e = new Error(opts.login ? t('ui.loginFailed') : (m ? (typeof m === 'string' ? m : JSON.stringify(m)) : t('ui.httpError') + ' ' + r.status)); e.status = r.status; throw e; }
+  return d;
 }
 const st = p => call('/api/student' + p);
-
-async function login(username, password) {
-  const d = await call('/api/auth/login', { method: 'POST', body: JSON.stringify({ username, password }), noLogout: true });
+async function login(u, p) {
+  const d = await call('/api/auth/login', { method: 'POST', body: JSON.stringify({ username: u, password: p }), login: true });
   auth = { token: d.token, uuid: d.uuid, userId: d.userId, individuId: d.idIndividu, etablissementId: d.etablissementId, username: d.username };
-  localStorage.setItem('webetu_auth', JSON.stringify(auth));
+  localStorage.setItem('webetu_auth', JSON.stringify(auth)); cache = {};
 }
-function logout() { localStorage.removeItem('webetu_auth'); auth = null; location.hash = '#/login'; render(); }
+function logout() { localStorage.removeItem('webetu_auth'); auth = null; cache = {}; location.hash = '#/login'; render(); }
+const once = (k, f) => cache[k] || (cache[k] = f());
+// Année de l'inscription (pour trier : la plus récente en premier)
+function yearVal(d) {
+  let best = -1;
+  (function w(o, path) {
+    if (o && typeof o === 'object') { for (const [k, v] of Object.entries(o)) w(v, path + '.' + k); }
+    else if (/annee/i.test(path)) { const m = String(o).match(/\d{4}/g); const n = m ? Math.max(...m.map(Number)) : (typeof o === 'number' ? o : NaN); if (!isNaN(n) && n > best) best = n; }
+  })(d, '');
+  return best >= 0 ? best : Number(d.id) || 0;
+}
+const dias = () => once('dias', () => st(`/dias/${auth.uuid}`).then(l => Array.isArray(l) ? l.slice().sort((a, b) => yearVal(b) - yearVal(a) || (b.id - a.id)) : l));
 
-// ===== Affichage générique des données =====
-const hidden = k => /^id$|^id[A-Z]|Id$|uuid/i.test(k);
-const pretty = k => k.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_.]/g, ' ');
+// ---- Langue des données : une seule langue à la fois ----
+const AR = /(Ar|Arabe)$/, LT = /(Lt|Fr|Latin)$/, base = k => k.replace(/(Ar|Arabe|Lt|Fr|Latin)$/, '');
+function byLang(keys) {
+  // Un champ sans suffixe (ex: llPeriode) est la version latine si sa version arabe existe (llPeriodeAr)
+  const arBases = new Set(keys.filter(k => AR.test(k)).map(base));
+  const isLat = k => LT.test(k) || (!AR.test(k) && arBases.has(k));
+  const latBases = new Set(keys.filter(isLat).map(base));
+  return keys.filter(k => !(arBases.has(base(k)) && latBases.has(base(k))) || (lang === 'ar' ? AR.test(k) : isLat(k)));
+}
+// Mots courants des champs, traduits (en, ar)
+const W = {nom:['Last name','اللقب'],prenom:['First name','الاسم'],date:['Date','تاريخ'],naissance:['of birth','الميلاد'],lieu:['Place','مكان'],annee:['Year','السنة'],academique:['academic','الأكاديمية'],niveau:['Level','المستوى'],filiere:['Field','الشعبة'],specialite:['Specialty','التخصص'],domaine:['Domain','الميدان'],etablissement:['Institution','المؤسسة'],moyenne:['Average','المعدل'],moy:['Average','المعدل'],credit:['Credits','الرصيد'],credits:['Credits','الأرصدة'],note:['Grade','العلامة'],matiere:['Subject','المادة'],semestre:['Semester','السداسي'],periode:['Period','الفترة'],session:['Session','الدورة'],groupe:['Group','الفوج'],section:['Section','القسم'],jour:['Day','اليوم'],heure:['Time','الساعة'],debut:['Start','البداية'],fin:['End','النهاية'],salle:['Room','القاعة'],enseignant:['Teacher','الأستاذ'],type:['Type','النوع'],observation:['Note','الملاحظة'],absent:['Absent','غائب'],decision:['Decision','القرار'],code:['Code','الرمز'],numero:['Number','الرقم'],inscription:['Enrollment','التسجيل'],cycle:['Cycle','الطور'],ue:['Unit','الوحدة'],coefficient:['Coefficient','المعامل'],resultat:['Result','النتيجة'],mention:['Mention','التقدير'],rang:['Rank','الترتيب'],email:['Email','البريد الإلكتروني'],telephone:['Phone','الهاتف'],adresse:['Address','العنوان'],sexe:['Gender','الجنس'],nationalite:['Nationality','الجنسية'],libelle:['Name','التسمية'],seance:['Class','الحصة'],duree:['Duration','المدة'],cc:['Continuous','المراقبة'],examen:['Exam','الامتحان'],rattrapage:['Retake','الاستدراك'],total:['Total','المجموع'],motif:['Reason','السبب'],etat:['Status','الحالة'],long:['',''],ll:['',''],lc:['','']};
+function label(k) {
+  const seg = k.split('.').pop().replace(/(Ar|Arabe|Lt|Fr|Latin|Ll|Lc)$/, '');
+  const words = seg.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]/g, ' ').split(' ').filter(Boolean);
+  const out = words.map(w => { const e = W[w.toLowerCase()]; return e ? e[lang === 'ar' ? 1 : 0] : w.toLowerCase(); }).filter(Boolean).join(' ');
+  return out.charAt(0).toUpperCase() + out.slice(1);
+}
+// Cache tous les identifiants techniques (id, idDia, id_dia, diaId, uuid...)
+const hidden = k => {
+  const w = k.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]/g, ' ').toLowerCase().split(' ').filter(Boolean);
+  return w[0] === 'id' || w[w.length - 1] === 'id' || w.includes('uuid') || /^id(dia|ind|etab|per|ann|niv|fil|spec|dom|grp|group|sec|inscr|uni)/.test(k.toLowerCase());
+};
 function flat(o, pre = '', out = {}) {
   for (const [k, v] of Object.entries(o || {})) {
     if (hidden(k)) continue;
@@ -53,109 +73,110 @@ function flat(o, pre = '', out = {}) {
   }
   return out;
 }
-const label = k => pretty(k.split('.').pop());
+function fmt(k, v) {
+  if (typeof v === 'boolean') return esc(t(v ? 'ui.yes' : 'ui.no'));
+  if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}(T|$)/.test(v)) { const d = new Date(v); if (!isNaN(d)) return esc(d.toLocaleDateString(loc())); }
+  if (typeof v === 'number' && /note|moy|average/i.test(k)) return `<span class="g ${v >= 10 ? 'ok' : 'bad'}">${esc(v)}</span>`;
+  return esc(v);
+}
+const empty = () => `<div class="empty">${esc(t('common.noData'))}</div>`;
 function view(data) {
   if (Array.isArray(data)) {
-    if (!data.length) return `<div class="empty">${esc(t('common.noData'))}</div>`;
-    const rows = data.map(r => flat(r)), keys = [...new Set(rows.flatMap(Object.keys))];
-    return `<div class="tw"><table><thead><tr>${keys.map(k => `<th>${esc(label(k))}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${keys.map(k => `<td>${esc(r[k])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+    if (!data.length) return empty();
+    const rows = data.map(r => flat(r)), keys = byLang([...new Set(rows.flatMap(Object.keys))]);
+    return `<div class="tw"><table><thead><tr>${keys.map(k => `<th>${esc(label(k))}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${keys.map(k => `<td data-label="${esc(label(k))}">${r[k] == null ? '' : fmt(k, r[k])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
   }
   if (data && typeof data === 'object') {
-    const f = flat(data), keys = Object.keys(f);
-    if (!keys.length) return `<div class="empty">${esc(t('common.noData'))}</div>`;
-    return `<dl>${keys.map(k => `<div><dt>${esc(label(k))}</dt><dd>${esc(f[k])}</dd></div>`).join('')}</dl>`;
+    const f = flat(data), keys = byLang(Object.keys(f));
+    return keys.length ? `<dl>${keys.map(k => `<div><dt>${esc(label(k))}</dt><dd>${fmt(k, f[k])}</dd></div>`).join('')}</dl>` : empty();
   }
-  return `<div class="empty">${esc(t('common.noData'))}</div>`;
+  return empty();
 }
-const loader = '<div class="spinner" role="status" aria-label="Loading"></div>';
-const fail = e => `<div class="err">${esc(e.message)}</div>`;
-const head = (title, sub) => `<h1>${esc(title)}</h1><p class="sub">${esc(sub || '')}</p>`;
-
-// Libellé d'une inscription (champs inconnus : on cherche les plus probables)
+const loader = '<div class="spinner" role="status" aria-label="..."></div>';
+const fail = e => `<div class="err" role="alert">${esc(e.message)}</div>`;
+const head = (a, b) => `<div class="ph"><h1>${esc(a)}</h1>${b ? `<p>${esc(b)}</p>` : ''}</div>`;
 function diaName(d) {
-  const f = flat(d), pick = re => Object.keys(f).find(k => re.test(k));
-  const y = pick(/annee/i), n = pick(/niveau|libelle|filiere/i);
-  return [y && f[y], n && f[n]].filter(Boolean).join(' - ') || 'Inscription ' + d.id;
+  const f = flat(d), ks = byLang(Object.keys(f)), pick = re => ks.find(k => re.test(k));
+  const y = pick(/annee/i), n = pick(/niveau|filiere|libelle/i);
+  return [y && f[y], n && f[n]].filter(Boolean).join(' - ') || t('ui.enrollment') + (yearVal(d) > 1900 ? ' ' + yearVal(d) : '');
 }
-let diasCache = null;
-async function dias() { return diasCache || (diasCache = await st(`/dias/${auth.uuid}`)); }
 
-// Page avec sélecteur d'inscription
-async function byDia(box, title, sub, url) {
-  box.innerHTML = head(title, sub) + loader;
+// ---- Pages ----
+async function byDia(box, a, b, url) {
+  box.innerHTML = head(a, b) + loader;
   try {
-    const list = await dias();
-    if (!list.length) { box.innerHTML = head(title, sub) + `<div class="empty">${esc(t('common.noData'))}</div>`; return; }
-    box.innerHTML = head(title, sub) + `<select id="dia" aria-label="${esc(t('groups.selectYear'))}">${list.map(d => `<option value="${d.id}">${esc(diaName(d))}</option>`).join('')}</select><div class="card" id="res"></div>`;
-    const load = async () => {
-      const res = $('#res'); res.innerHTML = loader;
-      try { const d = list.find(x => String(x.id) === $('#dia').value); res.innerHTML = view(await url(d)); } catch (e) { res.innerHTML = fail(e); }
-    };
-    $('#dia').onchange = load; load();
-  } catch (e) { box.innerHTML = head(title, sub) + fail(e); }
+    const l = await dias();
+    if (!l.length) { box.innerHTML = head(a, b) + `<div class="card">${empty()}</div>`; return; }
+    box.innerHTML = head(a, b) + `<select id="dia" aria-label="${esc(t('ui.selectYear'))}">${l.map(d => `<option value="${d.id}">${esc(diaName(d))}</option>`).join('')}</select><div id="res"></div>`;
+    const go = async () => { const r = $('#res'); r.innerHTML = loader; try { r.innerHTML = view(await url(l.find(x => String(x.id) === $('#dia').value))); } catch (e) { r.innerHTML = fail(e); } };
+    $('#dia').onchange = go; go();
+  } catch (e) { box.innerHTML = head(a, b) + fail(e); }
 }
-
-// ===== Pages =====
+const simple = (box, a, b, f) => { box.innerHTML = head(a, b) + loader; return f().then(h => box.innerHTML = head(a, b) + h).catch(e => box.innerHTML = head(a, b) + fail(e)); };
+const photo = () => once('photo', () => st(`/photo/${auth.uuid}`).then(b => b && b.photo ? 'data:image/jpeg;base64,' + b.photo : '').catch(() => ''));
+const ICON = { dashboard:'M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM9 22V12h6v10', profile:'M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8', inscriptions:'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 13h8M8 17h8', bilans:'M18 20V10M12 20V4M6 20v-6', groups:'M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M23 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8', conge:'M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8z', timetable:'M3 6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM16 2v4M8 2v4M3 10h18', examgrades:'M9 11l3 3L22 4M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11', ccgrades:'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z', out:'M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9', menu:'M3 12h18M3 6h18M3 18h18' };
+const ic = k => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[k]}"/></svg>`;
+const keys = ['dashboard','profile','inscriptions','bilans','groups','conge','timetable','examgrades','ccgrades'];
 const pages = {
   async dashboard(box) {
-    box.innerHTML = head(`${t('dashboard.greeting')} ${auth.username}`, t('dashboard.subtitle')) + loader;
-    const tiles = ['profile', 'inscriptions', 'bilans', 'groups', 'timetable', 'examgrades', 'ccgrades'].map(k => `<a class="tile" href="#/${k}"><b>${esc(t('nav.' + k))}</b><small>${esc(t('nav.' + k + 'Desc') !== 'nav.' + k + 'Desc' ? t('nav.' + k + 'Desc') : t('dashboard.' + k + 'Desc') === 'dashboard.' + k + 'Desc' ? '' : t('dashboard.' + k + 'Desc'))}</small></a>`).join('');
-    let info = '';
-    try { const l = await dias(); info = `<div class="card"><b>${esc(t('dashboard.inscriptions'))}:</b> ${l.length}</div>`; } catch (e) { info = fail(e); }
-    box.innerHTML = head(`${t('dashboard.greeting')} ${auth.username}`, t('dashboard.subtitle')) + info + `<h1 style="font-size:1.1rem;margin-bottom:.6rem">${esc(t('dashboard.quickAccess'))}</h1><div class="grid">${tiles}</div>`;
-  },
-  async profile(box) {
-    box.innerHTML = head(t('profile.title'), t('profile.subtitle')) + loader;
+    box.innerHTML = loader;
     try {
-      const d = await st(`/individu/${auth.uuid}`);
-      let img = '';
-      try { const b = await st(`/photo/${auth.uuid}`); if (b && b.photo) img = `<img class="photo" alt="" src="data:image/jpeg;base64,${esc(b.photo)}">`; } catch (e) {}
-      box.innerHTML = head(t('profile.title'), t('profile.subtitle')) + `<div class="card">${img}${view(d)}</div>`;
-    } catch (e) { box.innerHTML = head(t('profile.title'), '') + fail(e); }
+      const [l, ind, img] = await Promise.all([dias(), once('ind', () => st(`/individu/${auth.uuid}`)).catch(() => null), photo()]);
+      let name = auth.username;
+      if (ind) { const f = flat(ind), ks = byLang(Object.keys(f)), n = ks.find(k => /^nom/i.test(k)), p = ks.find(k => /^prenom/i.test(k)); name = [p && f[p], n && f[n]].filter(Boolean).join(' ') || name; }
+      const tiles = keys.slice(1).map(k => `<a class="tile" href="#/${k}"><span class="ic">${ic(k)}</span><span><b>${esc(t('nav.' + k))}</b><small>${esc(tt('nav.' + k + 'Desc') || tt('dashboard.' + k + 'Desc'))}</small></span></a>`).join('');
+      box.innerHTML = `<section class="hero"><div class="av">${img ? `<img alt="" src="${img}">` : esc(name[0] || 'E')}</div><div><small>${esc(t('ui.welcome'))}</small><h2>${esc(name)}</h2><p>${esc(t('dashboard.subtitle'))}</p></div></section>
+      <div class="stats"><div class="stat"><small>${esc(t('dashboard.inscriptions'))}</small><b>${l.length}</b></div><div class="stat"><small>${esc(t('ui.current'))}</small><b>${l.length ? esc(diaName(l[0])) : '-'}</b></div></div>
+      <h2 class="sec">${esc(t('dashboard.quickAccess'))}</h2><div class="grid">${tiles}</div>`;
+    } catch (e) { box.innerHTML = fail(e); }
   },
-  async inscriptions(box) {
-    box.innerHTML = head(t('nav.inscriptions'), '') + loader;
-    try { box.innerHTML = head(t('nav.inscriptions'), '') + `<div class="card">${view(await dias())}</div>`; } catch (e) { box.innerHTML = head(t('nav.inscriptions'), '') + fail(e); }
-  },
+  async profile(box) { const img = await photo().catch(() => ''); return simple(box, t('profile.title'), t('profile.subtitle'), async () => `<div class="card">${img ? `<img class="photo" alt="" src="${img}">` : ''}${view(await once('ind', () => st(`/individu/${auth.uuid}`)))}</div>`); },
+  inscriptions: box => simple(box, t('nav.inscriptions'), '', async () => {
+    const l = await dias(); if (!l.length) return `<div class="card">${empty()}</div>`;
+    return `<div class="enrs">${l.map(d => {
+      const f = flat(d), ks = byLang(Object.keys(f)), sub = ks.filter(k => /etablissement|specialite|filiere|domaine/i.test(k) && f[k] !== diaName(d)).slice(0, 2).map(k => esc(f[k])).join(' · ');
+      return `<details class="enr"><summary><b>${esc(diaName(d))}</b>${sub ? `<small>${sub}</small>` : ''}</summary>${view(d)}</details>`;
+    }).join('')}</div>`;
+  }),
   bilans: box => byDia(box, t('bilans.title'), t('bilans.subtitle'), d => st(`/bilans/${auth.uuid}/${d.id}`)),
   groups: box => byDia(box, t('groups.title'), t('groups.subtitle'), d => st(`/groups/${d.id}`)),
   timetable: box => byDia(box, t('timetable.title'), t('timetable.subtitle'), d => st(`/timetable/${d.id}`)),
   examgrades: box => byDia(box, t('examgrades.title'), t('examgrades.subtitle'), d => st(`/examgrades/${d.id}`)),
   ccgrades: box => byDia(box, t('ccgrades.title'), t('ccgrades.subtitle'), d => st(`/ccgrades/${d.id}`)),
-  conge: box => byDia(box, t('conge.title'), t('conge.subtitle'), d => st(`/conge/${auth.uuid}/${d.anneeAcademiqueId || d.idAnneeAcademique || (d.anneeAcademique && d.anneeAcademique.id)}`)),
+  conge: box => byDia(box, t('conge.title'), t('conge.subtitle'), d => st(`/conge/${auth.uuid}/${d.anneeAcademiqueId || d.idAnneeAcademique || (d.anneeAcademique && d.anneeAcademique.id)}`).catch(e => { if (e.status === 404) return []; throw e; })),
 };
-const navKeys = ['dashboard', 'profile', 'inscriptions', 'bilans', 'groups', 'conge', 'timetable', 'examgrades', 'ccgrades'];
 
-// ===== Rendu =====
+// ---- Rendu ----
+const langBtns = () => `<button data-l="en" class="${lang === 'en' ? 'on' : ''}">EN</button><button data-l="ar" class="${lang === 'ar' ? 'on' : ''}">العربية</button>`;
 function loginView() {
-  app.innerHTML = `<div class="login"><form id="lf"><img src="webetu.jpeg" alt="WebEtu"><h1>${esc(t('login.portalTitle'))}</h1><p class="sub">${esc(t('login.ministry'))}</p>
+  app.innerHTML = `<div class="login"><section class="lb"><img src="webetu.jpeg" alt="WebEtu"><h1>${esc(t('login.portalTitle'))}</h1><p>${esc(t('login.ministry'))}</p></section>
+  <section class="lf"><div class="lg">${langBtns()}</div><form id="lf"><h2>${esc(t('login.submit'))}</h2>
   <label>${esc(t('login.username'))}<input id="u" autocomplete="username" required placeholder="${esc(t('login.usernamePlaceholder'))}"></label>
   <label>${esc(t('login.password'))}<input id="p" type="password" autocomplete="current-password" required placeholder="${esc(t('login.passwordPlaceholder'))}"></label>
-  <div id="le" role="alert"></div><button class="btn" id="lb">${esc(t('login.submit'))}</button></form></div>`;
-  $('#lf').onsubmit = async e => {
-    e.preventDefault(); $('#lb').disabled = true; $('#le').innerHTML = '';
-    try { await login($('#u').value.trim(), $('#p').value); diasCache = null; location.hash = '#/dashboard'; render(); }
-    catch (err) { $('#le').innerHTML = fail(err); $('#lb').disabled = false; }
-  };
+  <div id="le" aria-live="polite"></div><button class="btn" id="lb">${esc(t('login.submit'))}</button></form></section></div>`;
+  document.querySelectorAll('[data-l]').forEach(b => b.onclick = () => { lang = b.dataset.l; render(); });
+  $('#lf').onsubmit = async e => { e.preventDefault(); $('#lb').disabled = true; $('#le').innerHTML = ''; try { await login($('#u').value.trim(), $('#p').value); location.hash = '#/dashboard'; render(); } catch (er) { $('#le').innerHTML = fail(er); $('#lb').disabled = false; } };
 }
-
 function render() {
-  applyPrefs();
-  const route = (location.hash.replace('#/', '') || 'dashboard');
-  if (!auth) { if (route !== 'login') location.hash = '#/login'; return loginView(); }
-  const key = pages[route] ? route : 'dashboard';
+  prefs();
+  const r = location.hash.replace('#/', '') || 'dashboard';
+  if (!auth) { if (r !== 'login') location.hash = '#/login'; return loginView(); }
+  const k = pages[r] ? r : 'dashboard';
+  const date = new Date().toLocaleDateString(loc(), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
   app.innerHTML = `<aside class="side" id="side"><div class="brand"><img src="webetu.jpeg" alt=""><span>WebEtu</span></div>
-  <div class="user">${esc(auth.username)}<small>${esc(t('nav.student'))}</small></div>
-  <nav aria-label="Menu">${navKeys.map(k => `<a href="#/${k}" class="${k === key ? 'on' : ''}">${esc(t('nav.' + k))}</a>`).join('')}</nav>
-  <div class="ctl"><span><button data-l="en" class="${lang === 'en' ? 'on' : ''}">EN</button> <button data-l="ar" class="${lang === 'ar' ? 'on' : ''}">ع</button></span><button id="th" aria-label="Theme">${theme === 'dark' ? '☀' : '☾'}</button></div>
-  <button class="out" id="lo">${esc(t('nav.logout'))}</button></aside><div class="ov" id="ov"></div>
-  <div class="wrap"><header class="top"><button id="mb" aria-label="Menu">☰</button><b>WebEtu</b></header><main id="main"></main></div>`;
+  <div class="me"><div class="av" id="sav">${esc((auth.username || 'E')[0].toUpperCase())}</div><div style="min-width:0"><b>${esc(auth.username)}</b><small>${esc(t('nav.student'))}</small></div></div>
+  <nav aria-label="${esc(t('ui.menu'))}">${keys.map(x => `<a href="#/${x}" class="${x === k ? 'on' : ''}">${ic(x)}<span>${esc(t('nav.' + x))}</span></a>`).join('')}</nav>
+  <div class="ctl">${langBtns()}<button id="th" aria-label="${esc(t('ui.theme'))}">${theme === 'dark' ? '☀' : '☾'}</button></div>
+  <button class="out" id="lo">${ic('out')}<span>${esc(t('nav.logout'))}</span></button></aside><div class="ov" id="ov"></div>
+  <div class="wrap"><header class="top"><button class="mb" id="mb" aria-label="${esc(t('ui.menu'))}">${ic('menu')}</button><span class="dt">${esc(date)}</span></header><main id="main"></main></div>`;
   document.querySelectorAll('[data-l]').forEach(b => b.onclick = () => { lang = b.dataset.l; render(); });
   $('#th').onclick = () => { theme = theme === 'dark' ? 'light' : 'dark'; render(); };
   $('#lo').onclick = logout;
   $('#mb').onclick = () => $('#side').classList.add('open');
   $('#ov').onclick = () => $('#side').classList.remove('open');
-  pages[key]($('#main'));
+  document.querySelectorAll('.side nav a').forEach(a => a.onclick = () => $('#side').classList.remove('open'));
+  photo().then(i => { const e = $('#sav'); if (i && e) e.innerHTML = `<img alt="" src="${i}">`; });
+  pages[k]($('#main'));
 }
 addEventListener('hashchange', render);
 render();
