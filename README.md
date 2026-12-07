@@ -47,7 +47,7 @@ Plus: **English and Arabic** (with full right-to-left support), **light and dark
 
 ### Option 1: Use a shared link
 
-If a friend runs WebEtu and sends you a link that looks like `https://something.trycloudflare.com`, just open it and sign in with your PROGRES account.
+If a friend runs WebEtu and sends you a link that looks like `https://cleaning-java-binary-milton.trycloudflare.com/#/dashboard`, just open it and sign in with your PROGRES account.
 
 > These links change whenever the host restarts, and they only work while the host's computer is on. If a link stops working, ask for a new one.
 
@@ -115,6 +115,6 @@ WebEtu is provided as-is, for personal and educational use. Respect PROGRES's te
 
 <div align="center">
 
-Made with ❤️ by a student, for students.
+Made with ❤️ by a ADNANE, for students.
 
 </div>
