@@ -1,5 +1,7 @@
 // WebEtu : le site passe par le serveur Express local, qui relaie vers PROGRES.
-const SERVER = location.port === '5000' ? '' : 'http://localhost:5000';
+const IS_LOCAL = ['localhost', '127.0.0.1'].includes(location.hostname) || location.protocol === 'file:';
+const SERVER = (IS_LOCAL && location.port !== '5000') ? 'http://localhost:5000' : '';
+
 const $ = s => document.querySelector(s), app = $('#app');
 let lang = localStorage.getItem('webetu_lang') || 'en', theme = localStorage.getItem('webetu_theme') || 'light', auth = null, cache = {};
 try { auth = JSON.parse(localStorage.getItem('webetu_auth')); } catch (e) {}
