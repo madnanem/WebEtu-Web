@@ -55,12 +55,83 @@ function byLang(keys) {
   return keys.filter(k => !(arBases.has(base(k)) && latBases.has(base(k))) || (lang === 'ar' ? AR.test(k) : isLat(k)));
 }
 // Mots courants des champs, traduits (en, ar)
-const W = {nom:['Last name','اللقب'],prenom:['First name','الاسم'],date:['Date','تاريخ'],naissance:['of birth','الميلاد'],lieu:['Place','مكان'],annee:['Year','السنة'],academique:['academic','الأكاديمية'],niveau:['Level','المستوى'],filiere:['Field','الشعبة'],specialite:['Specialty','التخصص'],domaine:['Domain','الميدان'],etablissement:['Institution','المؤسسة'],moyenne:['Average','المعدل'],moy:['Average','المعدل'],credit:['Credits','الرصيد'],credits:['Credits','الأرصدة'],note:['Grade','العلامة'],matiere:['Subject','المادة'],semestre:['Semester','السداسي'],periode:['Period','الفترة'],session:['Session','الدورة'],groupe:['Group','الفوج'],section:['Section','القسم'],jour:['Day','اليوم'],heure:['Time','الساعة'],debut:['Start','البداية'],fin:['End','النهاية'],salle:['Room','القاعة'],enseignant:['Teacher','الأستاذ'],type:['Type','النوع'],observation:['Note','الملاحظة'],absent:['Absent','غائب'],decision:['Decision','القرار'],code:['Code','الرمز'],numero:['Number','الرقم'],inscription:['Enrollment','التسجيل'],cycle:['Cycle','الطور'],ue:['Unit','الوحدة'],coefficient:['Coefficient','المعامل'],resultat:['Result','النتيجة'],mention:['Mention','التقدير'],rang:['Rank','الترتيب'],email:['Email','البريد الإلكتروني'],telephone:['Phone','الهاتف'],adresse:['Address','العنوان'],sexe:['Gender','الجنس'],nationalite:['Nationality','الجنسية'],libelle:['Name','التسمية'],seance:['Class','الحصة'],duree:['Duration','المدة'],cc:['Continuous','المراقبة'],examen:['Exam','الامتحان'],rattrapage:['Retake','الاستدراك'],total:['Total','المجموع'],motif:['Reason','السبب'],etat:['Status','الحالة'],long:['',''],ll:['',''],lc:['','']};
-function label(k) {
+const W = {nom:['Last name','اللقب'],prenom:['First name','الاسم'],date:['Date','تاريخ'],naissance:['of birth','الميلاد'],lieu:['Place','مكان'],annee:['Year','السنة'],academique:['academic','الأكاديمية'],niveau:['Level','المستوى'],filiere:['Field','الشعبة'],specialite:['Specialty','التخصص'],domaine:['Domain','الميدان'],etablissement:['Institution','المؤسسة'],moyenne:['Average','المعدل'],moy:['Average','المعدل'],credit:['Credits','الرصيد'],credits:['Credits','الأرصدة'],note:['Grade','العلامة'],matiere:['Subject','المادة'],module:['Module','المقياس'],ap:['AP','AP'],semestre:['Semester','السداسي'],periode:['Period','الفترة'],session:['Session','الدورة'],groupe:['Group','الفوج'],section:['Section','القسم'],jour:['Day','اليوم'],heure:['Time','الساعة'],debut:['Start','البداية'],fin:['End','النهاية'],salle:['Room','القاعة'],enseignant:['Teacher','الأستاذ'],type:['Type','النوع'],observation:['Note','الملاحظة'],absent:['Absent','غائب'],decision:['Decision','القرار'],code:['Code','الرمز'],numero:['Number','الرقم'],inscription:['Enrollment','التسجيل'],cycle:['Cycle','الطور'],ue:['Unit','الوحدة'],coefficient:['Coefficient','المعامل'],resultat:['Result','النتيجة'],mention:['Mention','التقدير'],rang:['Rank','الترتيب'],email:['Email','البريد الإلكتروني'],telephone:['Phone','الهاتف'],adresse:['Address','العنوان'],sexe:['Gender','الجنس'],nationalite:['Nationality','الجنسية'],libelle:['Name','التسمية'],seance:['Class','الحصة'],duree:['Duration','المدة'],cc:['Continuous','المراقبة'],examen:['Exam','الامتحان'],rattrapage:['Retake','الاستدراك'],total:['Total','المجموع'],motif:['Reason','السبب'],etat:['Status','الحالة'],long:['',''],ll:['',''],lc:['','']};
+const isMcNameField = k => {
+  const key = k.toLowerCase().replace(/[^a-z0-9]/g, '');
+  return /mc(name|nom|libelle)/.test(key) || (key.includes('rattachement') && key.includes('mc') && /(name|nom|libelle)/.test(key));
+};
+function label(k, page = '') {
+  const key = k.toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (page === 'groups') {
+    if (/group.*pedagogique/.test(key)) return label('groupe');
+    if (/section/.test(key) && /(nom|name|lastname)/.test(key)) return label('section');
+    if (/periode/.test(key) && /(nom|name|libelle)/.test(key)) return label('periode');
+  }
+  if (/niveau/.test(key) && /(nom|name|libelle)/.test(key)) return label('niveau');
+  if (/periode/.test(key) && /(nom|name|libelle)/.test(key)) return label('periode');
+  if (isMcNameField(k)) return label('module');
+  if (page === 'bilans' && /credits?acquis/.test(key)) return label('credits');
+  if (page === 'examgrades' && /(?:grade|note).*(?:exam|examen)|(?:exam|examen).*(?:grade|note)/.test(key)) return label('note');
+  if (page === 'examgrades' && /planningsession.*(intitule|name|libelle)/.test(key)) return label('session');
+  if ((page === 'examgrades' || page === 'ccgrades') && /coefficient/.test(key)) return label('coefficient');
   const seg = k.split('.').pop().replace(/(Ar|Arabe|Lt|Fr|Latin|Ll|Lc)$/, '');
-  const words = seg.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]/g, ' ').split(' ').filter(Boolean);
+  const words = seg.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]/g, ' ').split(' ').filter(w => w && w.toLowerCase() !== 'code');
   const out = words.map(w => { const e = W[w.toLowerCase()]; return e ? e[lang === 'ar' ? 1 : 0] : w.toLowerCase(); }).filter(Boolean).join(' ');
   return out.charAt(0).toUpperCase() + out.slice(1);
+}
+function fieldVisible(k, page) {
+  const key = k.toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (page === 'profile' && /acceptercgu/.test(key)) return false;
+  if (page === 'inscriptions' && ((/individu/.test(key) && /(datenaissance|lieunaissance|nom|prenom)/.test(key)) || (/ref/.test(key) && /cycle/.test(key) && /(name|nom|libelle)/.test(key)))) return false;
+  if (page === 'bilans' && (/(moy|average)/.test(key) && !/(semestre|semester)/.test(key) || /niveau|level/.test(key))) return false;
+  if (page === 'ccgrades' && /absent/.test(key)) return false;
+  if ((page === 'examgrades' || page === 'ccgrades') && /autorisationdemand(e|ede)recours/.test(key)) return false;
+  if (page === 'examgrades' && /(date(start|debut)depotrecours|datelimitedepotrecours)/.test(key)) return false;
+  return true;
+}
+function orderFields(keys, page) {
+  const rank = k => {
+    const key = k.toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (page === 'ccgrades') {
+      if (isMcNameField(k) || /module/.test(key)) return 0;
+      if (/note|grade/.test(key)) return 1;
+      const words = k.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/);
+      if (words.includes('ap')) return 2;
+      if (/periode|period/.test(key)) return 3;
+    }
+    if (page === 'examgrades') {
+      if (isMcNameField(k) || /module/.test(key)) return 0;
+      if (/note|grade/.test(key)) return 1;
+      if (/coefficient/.test(key)) return 2;
+      if (/session/.test(key)) return 3;
+    }
+    if (page === 'groups') {
+      if (/periode|period/.test(key)) return 0;
+      if (/section/.test(key)) return 1;
+      if (/groupepedagogique|grouppedagogique/.test(key)) return 2;
+    }
+    if (page === 'bilans') {
+      if (/periode|period/.test(key)) return 0;
+      if (/(moy|average)/.test(key) && /(semestre|semester)/.test(key)) return 1;
+      if (/credit/.test(key)) return 2;
+    }
+    return page === 'examgrades' || page === 'ccgrades' ? 4 : 3;
+  };
+  const ordered = keys.map((key, index) => ({ key, index, rank: rank(key) }));
+  ordered.sort((a, b) => a.rank - b.rank || a.index - b.index);
+  return ordered.map(item => item.key);
+}
+function pageFields(keys, page) {
+  let visible = byLang(keys.filter(k => fieldVisible(k, page)));
+  if (page === 'inscriptions') {
+    const levelLabel = W.niveau[lang === 'ar' ? 1 : 0];
+    const levels = visible.filter(k => label(k, page) === levelLabel);
+    if (levels.length > 1) {
+      const keep = levels.find(k => !/code/i.test(k)) || levels[0];
+      visible = visible.filter(k => label(k, page) !== levelLabel || k === keep);
+    }
+  }
+  return orderFields(visible, page);
 }
 // Cache tous les identifiants techniques (id, idDia, id_dia, diaId, uuid...)
 const hidden = k => {
@@ -82,15 +153,15 @@ function fmt(k, v) {
   return esc(v);
 }
 const empty = () => `<div class="empty">${esc(t('common.noData'))}</div>`;
-function view(data) {
+function view(data, page = '') {
   if (Array.isArray(data)) {
     if (!data.length) return empty();
-    const rows = data.map(r => flat(r)), keys = byLang([...new Set(rows.flatMap(Object.keys))]);
-    return `<div class="tw"><table><thead><tr>${keys.map(k => `<th>${esc(label(k))}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${keys.map(k => `<td data-label="${esc(label(k))}">${r[k] == null ? '' : fmt(k, r[k])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+    const rows = data.map(r => flat(r)), keys = pageFields([...new Set(rows.flatMap(Object.keys))], page);
+    return `<div class="tw"><table><thead><tr>${keys.map(k => `<th>${esc(label(k, page))}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${keys.map(k => `<td data-label="${esc(label(k, page))}">${r[k] == null ? '' : fmt(k, r[k])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
   }
   if (data && typeof data === 'object') {
-    const f = flat(data), keys = byLang(Object.keys(f));
-    return keys.length ? `<dl>${keys.map(k => `<div><dt>${esc(label(k))}</dt><dd>${fmt(k, f[k])}</dd></div>`).join('')}</dl>` : empty();
+    const f = flat(data), keys = pageFields(Object.keys(f), page);
+    return keys.length ? `<dl>${keys.map(k => `<div><dt>${esc(label(k, page))}</dt><dd>${fmt(k, f[k])}</dd></div>`).join('')}</dl>` : empty();
   }
   return empty();
 }
@@ -104,13 +175,13 @@ function diaName(d) {
 }
 
 // ---- Pages ----
-async function byDia(box, a, b, url) {
+async function byDia(box, a, b, url, page = '') {
   box.innerHTML = head(a, b) + loader;
   try {
     const l = await dias();
     if (!l.length) { box.innerHTML = head(a, b) + `<div class="card">${empty()}</div>`; return; }
     box.innerHTML = head(a, b) + `<select id="dia" aria-label="${esc(t('ui.selectYear'))}">${l.map(d => `<option value="${d.id}">${esc(diaName(d))}</option>`).join('')}</select><div id="res"></div>`;
-    const go = async () => { const r = $('#res'); r.innerHTML = loader; try { r.innerHTML = view(await url(l.find(x => String(x.id) === $('#dia').value))); } catch (e) { r.innerHTML = fail(e); } };
+    const go = async () => { const r = $('#res'); r.innerHTML = loader; try { r.innerHTML = view(await url(l.find(x => String(x.id) === $('#dia').value)), page); } catch (e) { r.innerHTML = fail(e); } };
     $('#dia').onchange = go; go();
   } catch (e) { box.innerHTML = head(a, b) + fail(e); }
 }
@@ -132,19 +203,19 @@ const pages = {
       <h2 class="sec">${esc(t('dashboard.quickAccess'))}</h2><div class="grid">${tiles}</div>`;
     } catch (e) { box.innerHTML = fail(e); }
   },
-  async profile(box) { const img = await photo().catch(() => ''); return simple(box, t('profile.title'), t('profile.subtitle'), async () => `<div class="card">${img ? `<img class="photo" alt="" src="${img}">` : ''}${view(await once('ind', () => st(`/individu/${auth.uuid}`)))}</div>`); },
+  async profile(box) { const img = await photo().catch(() => ''); return simple(box, t('profile.title'), t('profile.subtitle'), async () => `<div class="card">${img ? `<img class="photo" alt="" src="${img}">` : ''}${view(await once('ind', () => st(`/individu/${auth.uuid}`)), 'profile')}</div>`); },
   inscriptions: box => simple(box, t('nav.inscriptions'), '', async () => {
     const l = await dias(); if (!l.length) return `<div class="card">${empty()}</div>`;
     return `<div class="enrs">${l.map(d => {
       const f = flat(d), ks = byLang(Object.keys(f)), sub = ks.filter(k => /etablissement|specialite|filiere|domaine/i.test(k) && f[k] !== diaName(d)).slice(0, 2).map(k => esc(f[k])).join(' · ');
-      return `<details class="enr"><summary><b>${esc(diaName(d))}</b>${sub ? `<small>${sub}</small>` : ''}</summary>${view(d)}</details>`;
+      return `<details class="enr"><summary><b>${esc(diaName(d))}</b>${sub ? `<small>${sub}</small>` : ''}</summary>${view(d, 'inscriptions')}</details>`;
     }).join('')}</div>`;
   }),
-  bilans: box => byDia(box, t('bilans.title'), t('bilans.subtitle'), d => st(`/bilans/${auth.uuid}/${d.id}`)),
-  groups: box => byDia(box, t('groups.title'), t('groups.subtitle'), d => st(`/groups/${d.id}`)),
+  bilans: box => byDia(box, t('bilans.title'), t('bilans.subtitle'), d => st(`/bilans/${auth.uuid}/${d.id}`), 'bilans'),
+  groups: box => byDia(box, t('groups.title'), t('groups.subtitle'), d => st(`/groups/${d.id}`), 'groups'),
   timetable: box => byDia(box, t('timetable.title'), t('timetable.subtitle'), d => st(`/timetable/${d.id}`)),
-  examgrades: box => byDia(box, t('examgrades.title'), t('examgrades.subtitle'), d => st(`/examgrades/${d.id}`)),
-  ccgrades: box => byDia(box, t('ccgrades.title'), t('ccgrades.subtitle'), d => st(`/ccgrades/${d.id}`)),
+  examgrades: box => byDia(box, t('examgrades.title'), t('examgrades.subtitle'), d => st(`/examgrades/${d.id}`), 'examgrades'),
+  ccgrades: box => byDia(box, t('ccgrades.title'), t('ccgrades.subtitle'), d => st(`/ccgrades/${d.id}`), 'ccgrades'),
   conge: box => byDia(box, t('conge.title'), t('conge.subtitle'), d => st(`/conge/${auth.uuid}/${d.anneeAcademiqueId || d.idAnneeAcademique || (d.anneeAcademique && d.anneeAcademique.id)}`).catch(e => { if (e.status === 404) return []; throw e; })),
 };
 
