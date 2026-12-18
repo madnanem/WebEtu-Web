@@ -308,7 +308,7 @@ function loginView() {
   <section class="lf"><div class="lg">${langBtns()}</div><form id="lf"><h2>${esc(t('login.submit'))}</h2>
   <label>${esc(t('login.username'))}<input id="u" autocomplete="username" required placeholder="${esc(t('login.usernamePlaceholder'))}"></label>
   <label>${esc(t('login.password'))}<input id="p" type="password" autocomplete="current-password" required placeholder="${esc(t('login.passwordPlaceholder'))}"></label>
-  <div id="le" aria-live="polite"></div><button class="btn" id="lb">${esc(t('login.submit'))}</button></form></section></div>`;
+  <div id="le" aria-live="polite"></div><button class="btn" id="lb">${esc(t('login.submit'))}</button></form><div class="login-credit">Made by Adnane</div></section></div>`;
   document.querySelectorAll('[data-l]').forEach(b => b.onclick = () => { lang = b.dataset.l; render(); });
   $('#lf').onsubmit = async e => { e.preventDefault(); $('#lb').disabled = true; $('#le').innerHTML = ''; try { await login($('#u').value.trim(), $('#p').value); location.hash = '#/dashboard'; render(); } catch (er) { $('#le').innerHTML = fail(er); $('#lb').disabled = false; } };
 }

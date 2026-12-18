@@ -70,6 +70,7 @@ select{padding:.6rem 1rem;border-radius:12px;border:1px solid var(--bd);backgrou
 .lb::after{content:"";position:absolute;bottom:60px;inset-inline-end:-60px;width:340px;height:30px;border-radius:99px;background:var(--acc);transform:rotate(-28deg);box-shadow:0 52px 0 var(--green)}
 .lf{display:grid;place-items:center;padding:1.5rem;position:relative}
 .lf form{width:100%;max-width:360px;display:grid;gap:1rem}
+.login-credit{position:absolute;bottom:1.25rem;left:50%;transform:translateX(-50%);color:var(--muted);font-size:.78rem;white-space:nowrap}
 .lf h2{font-size:1.5rem;font-weight:800}
 .lf label{display:grid;gap:.35rem;font-size:.82rem;font-weight:600}
 .lf input{padding:.8rem 1rem;border:1px solid var(--bd);border-radius:12px;background:var(--card)}
