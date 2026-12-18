@@ -152,15 +152,83 @@ function fmt(k, v) {
   if (typeof v === 'number' && /note|moy|average/i.test(k)) return `<span class="g ${v >= 10 ? 'ok' : 'bad'}">${esc(v)}</span>`;
   return esc(v);
 }
+function apiDecisionValue(data) {
+  if (!data || typeof data !== 'object') return null;
+  for (const [key, value] of Object.entries(data)) {
+    if (/decision/i.test(key)) {
+      if (value != null && typeof value !== 'object') return value;
+      if (value && typeof value === 'object') {
+        const nested = apiDecisionValue(value);
+        if (nested != null) return nested;
+        const label = Object.entries(value).find(([name, v]) => /libelle|label|name|valeur|value/i.test(name) && v != null && typeof v !== 'object');
+        if (label) return label[1];
+        const firstValue = Object.values(value).find(v => v != null && typeof v !== 'object');
+        if (firstValue != null) return firstValue;
+      }
+    }
+  }
+  for (const value of Object.values(data)) {
+    if (value && typeof value === 'object') {
+      const nested = apiDecisionValue(value);
+      if (nested != null) return nested;
+    }
+  }
+  return null;
+}
+function apiAnnualAverageValue(data) {
+  const find = (value, pattern) => {
+    if (!value || typeof value !== 'object') return null;
+    for (const [key, item] of Object.entries(value)) {
+      if (pattern.test(key) && item != null && typeof item !== 'object') return item;
+    }
+    for (const item of Object.values(value)) {
+      if (item && typeof item === 'object') {
+        const nested = find(item, pattern);
+        if (nested != null) return nested;
+      }
+    }
+    return null;
+  };
+  return find(data, /(moyenne.*annuel|annuel.*moyenne|annual.*average|average.*annual)/i)
+    ?? find(data, /^(moyenne|moy|average)$/i);
+}
+function apiDecisionKey(value) {
+  const s = String(value == null ? '' : value).normalize('NFD').replace(/[\u0300-\u036f\u064b-\u065f\u0670]/g, '').replace(/[أإآؤئ]/g, c => ({'أ':'ا','إ':'ا','آ':'ا','ؤ':'و','ئ':'ي'}[c])).toLowerCase();
+  if (/dette|debt|ديون|دين/.test(s)) return 'dette';
+  if (/ajourn|adjourn|defer|موجل|راسب/.test(s)) return 'ajourn';
+  if (/admis|admit|مقبول|قبول|ناجح/.test(s)) return 'admis';
+  return '';
+}
+function apiIndicatesRetake(data, inDecisionField = false) {
+  if (typeof data === 'string') return /rattrapage|retake|make[\s-]?up/i.test(data);
+  if (!data || typeof data !== 'object') return false;
+  for (const [key, value] of Object.entries(data)) {
+    const relevant = inDecisionField || /(decision|admission|session)/i.test(key);
+    if (relevant && typeof value === 'string' && /rattrapage|retake|make[\s-]?up/i.test(value)) return true;
+    if (value && typeof value === 'object' && apiIndicatesRetake(value, relevant)) return true;
+  }
+  return false;
+}
 const empty = () => `<div class="empty">${esc(t('common.noData'))}</div>`;
+const decisionBox = (decision, average, decisionData) => {
+  if (decision == null && average == null) return '';
+  const decisionKey = apiDecisionKey(decision);
+  const labelKey = decisionKey === 'admis' && apiIndicatesRetake(decisionData) ? 'admisRetake' : decisionKey;
+  return `<div class="card" style="display:flex;align-items:center;gap:2rem">${decision == null ? '' : `<div><b>${esc(t('bilans.decision'))}</b><div><span class="g">${esc(t('bilans.' + labelKey) || decision)}</span></div></div>`}${average == null ? '' : `<div><b>${esc(t('bilans.annualAverage'))}</b><div>${fmt('average', average)}</div></div>`}</div>`;
+};
 function view(data, page = '') {
   if (Array.isArray(data)) {
     if (!data.length) return empty();
     const rows = data.map(r => flat(r)), keys = pageFields([...new Set(rows.flatMap(Object.keys))], page);
-    return `<div class="tw"><table><thead><tr>${keys.map(k => `<th>${esc(label(k, page))}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${keys.map(k => `<td data-label="${esc(label(k, page))}">${r[k] == null ? '' : fmt(k, r[k])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+    const visibleKeys = page === 'bilans' ? keys.filter(k => !/decision/i.test(k)) : keys;
+    return `<div class="tw"><table><thead><tr>${visibleKeys.map(k => `<th>${esc(label(k, page))}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${visibleKeys.map(k => `<td data-label="${esc(label(k, page))}">${r[k] == null ? '' : fmt(k, r[k])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
   }
   if (data && typeof data === 'object') {
     const f = flat(data), keys = pageFields(Object.keys(f), page);
+    if (page === 'bilans') {
+      const visibleKeys = keys.filter(k => !/decision/i.test(k));
+      return visibleKeys.length ? `<dl>${visibleKeys.map(k => `<div><dt>${esc(label(k, page))}</dt><dd>${fmt(k, f[k])}</dd></div>`).join('')}</dl>` : empty();
+    }
     return keys.length ? `<dl>${keys.map(k => `<div><dt>${esc(label(k, page))}</dt><dd>${fmt(k, f[k])}</dd></div>`).join('')}</dl>` : empty();
   }
   return empty();
@@ -175,13 +243,27 @@ function diaName(d) {
 }
 
 // ---- Pages ----
-async function byDia(box, a, b, url, page = '') {
+async function byDia(box, a, b, url, page = '', annualUrl = null) {
   box.innerHTML = head(a, b) + loader;
   try {
     const l = await dias();
     if (!l.length) { box.innerHTML = head(a, b) + `<div class="card">${empty()}</div>`; return; }
     box.innerHTML = head(a, b) + `<select id="dia" aria-label="${esc(t('ui.selectYear'))}">${l.map(d => `<option value="${d.id}">${esc(diaName(d))}</option>`).join('')}</select><div id="res"></div>`;
-    const go = async () => { const r = $('#res'); r.innerHTML = loader; try { r.innerHTML = view(await url(l.find(x => String(x.id) === $('#dia').value)), page); } catch (e) { r.innerHTML = fail(e); } };
+    const go = async () => {
+      const r = $('#res'); r.innerHTML = loader;
+      try {
+        const dia = l.find(x => String(x.id) === $('#dia').value);
+        const data = await url(dia);
+        let annualData = null, annualError = null;
+        if (annualUrl) {
+          try { annualData = await annualUrl(dia); } catch (e) { annualError = e; }
+        }
+        const annualDecision = apiDecisionValue(annualData);
+        const decision = annualDecision ?? apiDecisionValue(data);
+        const average = apiAnnualAverageValue(annualData);
+        r.innerHTML = ((decision == null || average == null) && annualError ? fail(annualError) : '') + decisionBox(decision, average, annualDecision == null ? data : annualData) + view(data, page);
+      } catch (e) { r.innerHTML = fail(e); }
+    };
     $('#dia').onchange = go; go();
   } catch (e) { box.innerHTML = head(a, b) + fail(e); }
 }
@@ -211,7 +293,7 @@ const pages = {
       return `<details class="enr"><summary><b>${esc(diaName(d))}</b>${sub ? `<small>${sub}</small>` : ''}</summary>${view(d, 'inscriptions')}</details>`;
     }).join('')}</div>`;
   }),
-  bilans: box => byDia(box, t('bilans.title'), t('bilans.subtitle'), d => st(`/bilans/${auth.uuid}/${d.id}`), 'bilans'),
+  bilans: box => byDia(box, t('bilans.title'), t('bilans.subtitle'), d => st(`/bilans/${auth.uuid}/${d.id}`), 'bilans', d => st(`/annuelbilan/${auth.uuid}/${d.id}`)),
   groups: box => byDia(box, t('groups.title'), t('groups.subtitle'), d => st(`/groups/${d.id}`), 'groups'),
   timetable: box => byDia(box, t('timetable.title'), t('timetable.subtitle'), d => st(`/timetable/${d.id}`)),
   examgrades: box => byDia(box, t('examgrades.title'), t('examgrades.subtitle'), d => st(`/examgrades/${d.id}`), 'examgrades'),
